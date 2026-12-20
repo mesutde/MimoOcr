@@ -6,6 +6,11 @@ export default defineConfig({
   server: {
     port: 1420,
     strictPort: true,
+    // Rust derleme çıktıları (target/) izlenmesin: Windows'ta kilitli
+    // dosyalar EBUSY hatasıyla Vite'ı düşürebiliyor.
+    watch: {
+      ignored: ["**/src-tauri/**"],
+    },
   },
   envPrefix: ["VITE_", "TAURI_"],
   build: {

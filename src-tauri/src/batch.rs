@@ -279,7 +279,23 @@ pub async fn ocr_path(
         });
     }
     if is_doc_ext(&ext) {
-        let text = extract_doc_text(&path, &crate::commands::lang_of(&state))?;
+        let lang = crate::commands::lang_of(&state);
+        // PDF: metin katmani olan sayfalar dogrudan, taranmis (goruntu
+        // tabanli) sayfalar aktif OCR motoruyla okunur.
+        if ext == "pdf" {
+            let out = extract_pdf_with_ocr(&state, &path, &lang, &engine_id).await?;
+            let ms = started.elapsed().as_millis() as u64;
+            return Ok(DocResultDto {
+                path,
+                name,
+                kind: "document".into(),
+                plain_text: out.text,
+                engine: out.engine,
+                elapsed_ms: ms,
+                words: out.words,
+            });
+        }
+        let text = extract_doc_text(&path, &lang)?;
         let ms = started.elapsed().as_millis() as u64;
         return Ok(DocResultDto {
             path,
@@ -464,12 +480,17 @@ fn extract_doc_text(path: &str, lang: &str) -> Result<String, OcrError> {
 
 /// `scripts/batch_extract.py <dosya>` calistirir, stdout metnini dondurur.
 fn run_extract_script(path: &str, lang: &str) -> Result<String, OcrError> {
+    run_extract_script_args(path, lang, &[])
+}
+
+/// `scripts/batch_extract.py [bayraklar...] <dosya>` calistirir.
+fn run_extract_script_args(path: &str, lang: &str, flags: &[&str]) -> Result<String, OcrError> {
     let script = repo_script("batch_extract.py")
         .ok_or_else(|| OcrError::Image(crate::i18n::msg(lang, "script_missing")))?;
     let py = python_bin();
     let mut cmd = std::process::Command::new(&py);
     hide_console(&mut cmd);
-    cmd.arg(&script).arg(path);
+    cmd.arg(&script).args(flags).arg(path);
     // Python betigi UTF-8 yazar; konsol kodu ne olursa olsun dogru okunur.
     let out = cmd
         .output()
@@ -487,6 +508,258 @@ fn run_extract_script(path: &str, lang: &str) -> Result<String, OcrError> {
         }));
     }
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
+}
+
+// ---------------------------------------------------------------------------
+// Taranmis (goruntu tabanli) PDF'ler icin OCR yedegi
+// ---------------------------------------------------------------------------
+
+/// Bir PDF sayfasinin "metin katmani var" sayilmasi icin gereken en az
+/// gorunur (bosluksuz) karakter. Altindaki sayfalar taranmis kabul edilir
+/// ve aktif OCR motoruyla okunur.
+const PDF_PAGE_MIN_TEXT_CHARS: usize = 12;
+
+fn visible_char_count(s: &str) -> usize {
+    s.chars().filter(|c| !c.is_whitespace()).count()
+}
+
+/// `batch_extract.py --pages-json` ciktisini sayfa metinlerine cevirir.
+fn parse_pdf_pages_json(raw: &str) -> Result<Vec<String>, String> {
+    let v: serde_json::Value =
+        serde_json::from_str(raw).map_err(|e| format!("pdf pages: {e}"))?;
+    let arr = v
+        .get("pages")
+        .and_then(|p| p.as_array())
+        .ok_or_else(|| "pdf pages: missing pages".to_string())?;
+    Ok(arr
+        .iter()
+        .map(|p| p.as_str().unwrap_or("").to_string())
+        .collect())
+}
+
+/// PDF sayfalarini tek tek metne cevirir (0-tabanli indeks).
+fn pdf_page_texts(path: &str, lang: &str) -> Result<Vec<String>, OcrError> {
+    let raw = run_extract_script_args(path, lang, &["--pages-json"])?;
+    parse_pdf_pages_json(&raw).map_err(OcrError::Image)
+}
+
+/// `pdf_pages.py` ciktisindan (sayfa, goruntu yolu) listesi ayiklar.
+fn parse_pdf_images_json(raw: &str) -> Result<Vec<(usize, PathBuf)>, String> {
+    let v: serde_json::Value =
+        serde_json::from_str(raw).map_err(|e| format!("pdf images json: {e}"))?;
+    let mut list = Vec::new();
+    if let Some(arr) = v.get("images").and_then(|x| x.as_array()) {
+        for item in arr {
+            let page = item.get("page").and_then(|p| p.as_u64()).unwrap_or(0) as usize;
+            let p = item.get("path").and_then(|p| p.as_str()).unwrap_or("");
+            if page > 0 && !p.is_empty() {
+                list.push((page, PathBuf::from(p)));
+            }
+        }
+    }
+    Ok(list)
+}
+
+/// `scripts/pdf_pages.py` ile verilen sayfalarin (1-tabanli) gomulu
+/// goruntulerini gecici klasore PNG olarak cikarir.
+/// Donus: (gecici klasor, [(sayfa, png yolu)]).
+fn pdf_extract_page_images(
+    path: &str,
+    pages: &[usize],
+    lang: &str,
+) -> Result<(PathBuf, Vec<(usize, PathBuf)>), OcrError> {
+    let script = repo_script("pdf_pages.py")
+        .ok_or_else(|| OcrError::Image(crate::i18n::msg(lang, "script_missing")))?;
+    let py = python_bin();
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "mimo-pdf-ocr-{}",
+        crate::engine::unique_stamp()
+    ));
+    std::fs::create_dir_all(&tmp_dir)
+        .map_err(|e| OcrError::Image(format!("pdf tmp: {e}")))?;
+    let page_list = pages
+        .iter()
+        .map(|n| n.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    let mut cmd = std::process::Command::new(&py);
+    hide_console(&mut cmd);
+    cmd.arg(&script)
+        .arg("--pdf")
+        .arg(path)
+        .arg("--out-dir")
+        .arg(&tmp_dir);
+    if !page_list.is_empty() {
+        cmd.arg("--pages").arg(&page_list);
+    }
+    let out = match cmd.output() {
+        Ok(o) => o,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&tmp_dir);
+            return Err(OcrError::Image(format!(
+                "{} ({py}): {e}",
+                crate::i18n::msg(lang, "spawn_fail")
+            )));
+        }
+    };
+    if !out.status.success() {
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(OcrError::Image(if err.is_empty() {
+            format!(
+                "{} {})",
+                crate::i18n::msg(lang, "doc_exit_code"),
+                out.status.code().unwrap_or(-1)
+            )
+        } else {
+            err.chars().take(400).collect()
+        }));
+    }
+    let raw = String::from_utf8_lossy(&out.stdout);
+    match parse_pdf_images_json(&raw) {
+        Ok(list) => Ok((tmp_dir, list)),
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&tmp_dir);
+            Err(OcrError::Image(e))
+        }
+    }
+}
+
+/// PDF belgesi icin birlesik sonuc (metin + motor etiketi + kelimeler).
+pub(crate) struct PdfOcrOutcome {
+    pub text: String,
+    pub engine: String,
+    pub words: Vec<crate::engine::OcrWord>,
+}
+
+/// PDF belgesi: metin katmani olan sayfalar `text-extract` ile, taranmis
+/// (goruntu tabanli, metinsiz) sayfalar aktif OCR motoruyla okunur.
+/// Hem Belge sekmesi (`ocr_path`) hem Toplu is (`batch_process_files`) kullanir.
+pub(crate) async fn extract_pdf_with_ocr(
+    state: &State<'_, AppState>,
+    path: &str,
+    lang: &str,
+    engine_id: &str,
+) -> Result<PdfOcrOutcome, OcrError> {
+    let path_owned = path.to_string();
+    let lang_owned = lang.to_string();
+    let page_texts = tauri::async_runtime::spawn_blocking(move || {
+        pdf_page_texts(&path_owned, &lang_owned)
+    })
+    .await
+    .map_err(|e| OcrError::Image(e.to_string()))??;
+
+    let total_pages = page_texts.len();
+    let text_pages: Vec<String> = page_texts.iter().map(|t| t.trim().to_string()).collect();
+    // Metin katmani yetersiz sayfalar (1-tabanli sayfa no) OCR'a gider.
+    let needs_ocr: Vec<usize> = (0..total_pages)
+        .filter(|&i| visible_char_count(&text_pages[i]) < PDF_PAGE_MIN_TEXT_CHARS)
+        .map(|i| i + 1)
+        .collect();
+    let had_text_pages = (0..total_pages).any(|i| !needs_ocr.contains(&(i + 1)));
+
+    if needs_ocr.is_empty() {
+        let text = text_pages
+            .iter()
+            .filter(|t| !t.is_empty())
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        return Ok(PdfOcrOutcome {
+            text,
+            engine: "text-extract".into(),
+            words: vec![],
+        });
+    }
+
+    // Taranmis sayfalarin gomulu goruntulerini cikar.
+    let p2 = path.to_string();
+    let l2 = lang.to_string();
+    let pages_req = needs_ocr.clone();
+    let (tmp_dir, images) = tauri::async_runtime::spawn_blocking(move || {
+        pdf_extract_page_images(&p2, &pages_req, &l2)
+    })
+    .await
+    .map_err(|e| OcrError::Image(e.to_string()))??;
+
+    // Goruntuleri sayfa sirasinda OCR'la.
+    let mut page_ocr: std::collections::HashMap<usize, Vec<String>> =
+        std::collections::HashMap::new();
+    let mut words: Vec<crate::engine::OcrWord> = Vec::new();
+    let mut used_engine: Option<String> = None;
+    let image_count = images.len();
+
+    let ocr_result: Result<(), OcrError> = async {
+        for (page_no, img_path) in &images {
+            let opts = state.options.lock().unwrap().clone();
+            let img_arg = img_path.to_string_lossy().to_string();
+            let png = tauri::async_runtime::spawn_blocking(move || {
+                let raw = crate::capture::load_file(&img_arg)?;
+                crate::capture::preprocess(&raw, opts.scale)
+            })
+            .await
+            .map_err(|e| OcrError::Image(e.to_string()))?;
+            let png = match png {
+                Ok(p) => p,
+                Err(_) => continue, // bozuk goruntu: o sayfayi atla
+            };
+            let opts2 = state.options.lock().unwrap().clone();
+            let doc = recognize_with(state, &png, &opts2, engine_id).await?;
+            if used_engine.is_none() && !doc.engine.is_empty() {
+                used_engine = Some(doc.engine.clone());
+            }
+            words.extend(doc.words);
+            let txt = doc.plain_text.trim().to_string();
+            if !txt.is_empty() {
+                page_ocr.entry(*page_no).or_default().push(txt);
+            }
+        }
+        Ok(())
+    }
+    .await;
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    ocr_result?;
+
+    // Sayfalari birlestir: metin katmani olan sayfa kendi metnini korur,
+    // taranmis sayfalar OCR sonucunu alir (OCR bos ise kisa metnine donulur).
+    let ocr_pages = page_ocr.len();
+    let mut final_parts: Vec<String> = Vec::new();
+    for i in 0..total_pages {
+        let page_no = i + 1;
+        let part = if let Some(chunks) = page_ocr.get(&page_no) {
+            chunks.join("\n")
+        } else {
+            text_pages[i].clone()
+        };
+        let part = part.trim().to_string();
+        if !part.is_empty() {
+            final_parts.push(part);
+        }
+    }
+    let final_text = final_parts.join("\n\n");
+
+    // Ne metin ne de okunabilir sayfa goruntusu bulunabildi.
+    if final_text.is_empty() && ocr_pages == 0 && !had_text_pages && image_count == 0 {
+        return Err(OcrError::Image(crate::i18n::msg(lang, "pdf_empty")));
+    }
+
+    let engine_label = if ocr_pages > 0 || image_count > 0 {
+        let label = used_engine.unwrap_or_else(|| engine_id.to_string());
+        if had_text_pages {
+            format!("text-extract + pdf-ocr ({label})")
+        } else {
+            format!("pdf-ocr ({label})")
+        }
+    } else {
+        "text-extract".into()
+    };
+
+    Ok(PdfOcrOutcome {
+        text: final_text,
+        engine: engine_label,
+        words,
+    })
 }
 
 /// Metin cikarimini sayfa/satir yapisina cevirir.
@@ -912,13 +1185,21 @@ pub async fn batch_process_files(
                     "name": name,
                 }),
             );
-            let file_cloned = file.clone();
-            let lang2 = lang.clone();
-            tauri::async_runtime::spawn_blocking(move || extract_doc_text(&file_cloned, &lang2))
-                .await
-                .map_err(|e| format!("doc: {e}"))?
-                .map(|t| ("document".to_string(), t))
-                .map_err(|e| e.to_string())
+            if ext == "pdf" {
+                // PDF: taranmis sayfalar icin aktif motorla OCR yedegi.
+                extract_pdf_with_ocr(&state, file, &lang, &engine_id)
+                    .await
+                    .map(|o| ("document".to_string(), o.text))
+                    .map_err(|e| e.to_string())
+            } else {
+                let file_cloned = file.clone();
+                let lang2 = lang.clone();
+                tauri::async_runtime::spawn_blocking(move || extract_doc_text(&file_cloned, &lang2))
+                    .await
+                    .map_err(|e| format!("doc: {e}"))?
+                    .map(|t| ("document".to_string(), t))
+                    .map_err(|e| e.to_string())
+            }
         } else {
             Err(format!(
                 "{}: .{ext}",
@@ -1195,7 +1476,8 @@ pub async fn batch_process_files(
 #[cfg(test)]
 mod tests {
     use super::{
-        chunk_indices_count, chunk_indices_size, expand_batch_dirs, is_doc_ext, text_rows,
+        chunk_indices_count, chunk_indices_size, expand_batch_dirs, is_doc_ext,
+        parse_pdf_images_json, parse_pdf_pages_json, text_rows, visible_char_count,
         write_csv_rows, write_excel_json, write_xlsx_sheets,
     };
     use std::path::PathBuf;
@@ -1324,6 +1606,91 @@ mod tests {
         assert_eq!(value["source"], "a.xlsx");
         assert_eq!(value["sheets"][0]["name"], "S");
         assert_eq!(value["sheets"][0]["rows"][1][0], "1");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pdf_pages_json_parses_per_page_texts() {
+        let raw = r#"{"pageCount":3,"pages":["Sayfa bir","", "  \n "]}"#;
+        let pages = parse_pdf_pages_json(raw).unwrap();
+        assert_eq!(pages.len(), 3);
+        assert_eq!(pages[0], "Sayfa bir");
+        assert_eq!(visible_char_count(&pages[1]), 0);
+        assert_eq!(visible_char_count(&pages[2]), 0);
+        assert!(parse_pdf_pages_json("bozuk").is_err());
+    }
+
+    #[test]
+    fn pdf_images_json_parses_page_paths() {
+        let raw = r#"{"images":[{"page":2,"index":0,"path":"C:\\tmp\\p2.png"},{"page":0,"path":"x"}],"errors":[]}"#;
+        let imgs = parse_pdf_images_json(raw).unwrap();
+        assert_eq!(imgs.len(), 1);
+        assert_eq!(imgs[0].0, 2);
+        assert!(imgs[0].1.ends_with("p2.png"));
+    }
+
+    /// Gomulu Python + Pillow ile gorsel iceren gecici bir PDF uretip
+    /// `batch_extract.py --pages-json` (0 metin) ve `pdf_pages.py`
+    /// (gomulu goruntuyu PNG olarak cikarir) betiklerini dogrular.
+    #[test]
+    fn pdf_scripts_extract_embedded_page_image() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        let py = root.join("assets/python/python.exe");
+        if !py.is_file() {
+            eprintln!("gömülü python yok — test atlandı");
+            return;
+        }
+        let extract_script = root.join("scripts/batch_extract.py");
+        let pages_script = root.join("scripts/pdf_pages.py");
+        let dir = temp_dir("pdfimg");
+        std::fs::create_dir_all(&dir).unwrap();
+        let pdf = dir.join("scan.pdf");
+
+        // 200x300 beyaz sayfa -> tek sayfalik JPEG tabanli PDF.
+        let make = std::process::Command::new(&py)
+            .arg("-c")
+            .arg(
+                "import sys\nfrom PIL import Image\nImage.new('RGB',(200,300),(255,255,255)).save(sys.argv[1])",
+            )
+            .arg(&pdf)
+            .output()
+            .unwrap();
+        assert!(make.status.success(), "pdf üretilemedi: {:?}", make.stderr);
+        assert!(pdf.is_file());
+
+        let pages_out = std::process::Command::new(&py)
+            .arg(&extract_script)
+            .arg("--pages-json")
+            .arg(&pdf)
+            .output()
+            .unwrap();
+        assert!(pages_out.status.success(), "{:?}", pages_out.stderr);
+        let pages = parse_pdf_pages_json(&String::from_utf8_lossy(&pages_out.stdout)).unwrap();
+        assert_eq!(pages.len(), 1);
+        assert!(visible_char_count(&pages[0]) < 12, "taranmış sayfa metinsiz olmalı");
+
+        let out_dir = dir.join("imgs");
+        let img_out = std::process::Command::new(&py)
+            .arg(&pages_script)
+            .arg("--pdf")
+            .arg(&pdf)
+            .arg("--out-dir")
+            .arg(&out_dir)
+            .arg("--pages")
+            .arg("1")
+            .output()
+            .unwrap();
+        assert!(img_out.status.success(), "{:?}", img_out.stderr);
+        let imgs = parse_pdf_images_json(&String::from_utf8_lossy(&img_out.stdout)).unwrap();
+        assert_eq!(imgs.len(), 1, "sayfa görseli çıkarılmalı");
+        assert_eq!(imgs[0].0, 1);
+        assert!(imgs[0].1.is_file(), "png yazılmalı: {:?}", imgs[0].1);
+        let png = std::fs::read(&imgs[0].1).unwrap();
+        assert!(png.starts_with(b"\x89PNG"));
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 

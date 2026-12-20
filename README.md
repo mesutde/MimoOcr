@@ -19,15 +19,51 @@ analysis. No telemetry, no account, no internet required.
 
 ---
 
-## İndir / Download (v0.7.6)
+## İndir / Download (v0.7.7)
 
 | Paket / Package | Dosya / File |
 |---|---|
-| Kurulum (NSIS) | `Mimo.OCR_0.7.6_x64-setup.exe` |
-| Kurulum (MSI) | `Mimo.OCR_0.7.6_x64_en-US.msi` |
-| Taşınabilir / Portable | `MimoOCR-portable-windows-x64-v0.7.6.zip` |
+| Kurulum (NSIS) | `Mimo.OCR_0.7.7_x64-setup.exe` |
+| Kurulum (MSI) | `Mimo.OCR_0.7.7_x64_en-US.msi` |
+| Taşınabilir / Portable | `MimoOCR-portable-windows-x64-v0.7.7.zip` |
 
 Hepsi [Releases](https://github.com/mesutde/MimoOcr/releases) sayfasında. / All on [Releases](https://github.com/mesutde/MimoOcr/releases).
+
+## Yenilikler (v0.7.7)
+
+- **Taranmış (görüntü tabanlı) PDF'lerde otomatik OCR:** Metin katmanı
+  olmayan PDF sayfaları artık aktif OCR motoruyla okunur. Belge, Toplu iş ve
+  Web doğrudan dosya aktarımında geçerlidir. Karışık PDF'lerde yalnızca
+  taranmış sayfalar OCR'dan geçirilir; durum etiketi `pdf-ocr (tesseract-cli)`
+  veya `text-extract + pdf-ocr (...)` gösterir.
+- **Yardımcı betik / Python çözümü:** Geliştirme modu (`tauri dev`) ve
+  kurulumda yardımcı betikler ile gömülü Python'un bulunamamasından kaynaklanan
+  "Yardımcı betik bulunamadı" hatası giderildi.
+- **Vite izleme düzeltmesi:** `src-tauri/target` izlenmediği için Windows'ta
+  oluşan `EBUSY` çökmesi giderildi.
+- **Tamamen çevrimdışı paketleme:** Gömülü Python (pypdf, Pillow, openpyxl,
+  reportlab), Tesseract + dil modelleri, ffmpeg 9.1 ve tüm yardımcı betikler
+  (`pdf_pages.py` dahil) kurulum ve taşınabilir paketle birlikte gelir;
+  internet bağlantısı gerekmez.
+- v0.7.6 özellikleri aynen korunuyor.
+
+## What's New (v0.7.7)
+
+- **Automatic OCR for scanned (image-based) PDFs:** PDF pages without a text
+  layer are now read by the active OCR engine. Applies to the Document tab,
+  Batch processing and Web direct-file import. In mixed PDFs only scanned pages
+  are OCR'd; the status label shows `pdf-ocr (tesseract-cli)` or
+  `text-extract + pdf-ocr (...)`.
+- **Helper script / Python resolution:** Fixed the "Helper script not found"
+  error caused by helper scripts and the bundled Python not being located in
+  development mode (`tauri dev`) and installed builds.
+- **Vite watch fix:** Fixed the `EBUSY` crash on Windows by excluding
+  `src-tauri/target` from watching.
+- **Fully offline packaging:** Bundled Python (pypdf, Pillow, openpyxl,
+  reportlab), Tesseract + language models, ffmpeg 9.1 and all helper scripts
+  (including `pdf_pages.py`) ship with the installer and portable package;
+  no internet connection is required.
+- v0.7.6 features are preserved.
 
 ## Yenilikler (v0.7.6)
 

@@ -223,6 +223,11 @@ pub fn msg(lang: &str, key: &str) -> String {
         } else {
             "Belge çıkarılamadı (kod".into()
         },
+        "pdf_empty" => if en {
+            "PDF looks scanned but no readable page image could be extracted.".into()
+        } else {
+            "PDF taranmış görünüyor ancak okunabilir sayfa görseli çıkarılamadı.".into()
+        },
         // Canli kayit
         "rec_busy" => if en {
             "Recording already in progress.".into()

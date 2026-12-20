@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
 """Extract plain text from non-image files for Mimo OCR batch mode.
 
-Usage: batch_extract.py <file>
+Usage: batch_extract.py [--pages-json] <file>
 Prints UTF-8 text to stdout. Exit 0 on success.
 Supported: pdf, docx, xlsx, pptx, udf (UYAP), odt/ods/odp, epub,
 rtf(simple), + plain text (txt md csv json log xml html htm sql srt vtt
 ini cfg yaml yml toml ps1 bat cmd sh)
+
+`--pages-json` (yalniz PDF): sayfa basina ham metin listesini JSON olarak
+yazar: {"pageCount": N, "pages": ["...", ...]}. Bos sayfalar taranmis
+(goruntu tabanli) sayfa olabilir; cagiran taraf OCR yedegine duser.
 """
 
 from __future__ import annotations
 
 import html
+import json
 import sys
 import zipfile
 import re
@@ -45,7 +50,12 @@ def read_plain(path: Path) -> str:
     return data.decode("utf-8", errors="replace").lstrip("\ufeff")
 
 
-def extract_pdf(path: Path) -> str:
+def extract_pdf_pages(path: Path) -> list[str]:
+    """PDF sayfalarini tek tek (0-tabanli) ham metne cevirir.
+
+    Metin katmani olmayan (taranmis) sayfalar bos dizge doner; boylece
+    cagiran taraf bu sayfalari OCR yedegiyle okuyabilir.
+    """
     try:
         from pypdf import PdfReader
     except ImportError:
@@ -54,14 +64,18 @@ def extract_pdf(path: Path) -> str:
         except ImportError as e:
             raise RuntimeError(f"pypdf not available: {e}") from e
     reader = PdfReader(str(path))
-    parts = []
-    for i, page in enumerate(reader.pages):
+    pages: list[str] = []
+    for page in reader.pages:
         try:
             t = page.extract_text() or ""
-        except Exception as e:
-            t = f"[page {i + 1} error: {e}]"
-        if t.strip():
-            parts.append(t)
+        except Exception:
+            t = ""
+        pages.append(t)
+    return pages
+
+
+def extract_pdf(path: Path) -> str:
+    parts = [p for p in extract_pdf_pages(path) if p.strip()]
     return "\n\n".join(parts)
 
 
@@ -350,15 +364,22 @@ def extract_udf(path: Path) -> str:
 
 
 def main() -> int:
-    if len(sys.argv) < 2:
-        print("usage: batch_extract.py <file>", file=sys.stderr)
+    args = sys.argv[1:]
+    pages_json = "--pages-json" in args
+    args = [a for a in args if a != "--pages-json"]
+    if len(args) < 1:
+        print("usage: batch_extract.py [--pages-json] <file>", file=sys.stderr)
         return 2
-    path = Path(sys.argv[1])
+    path = Path(args[0])
     if not path.exists():
         print(f"file not found: {path}", file=sys.stderr)
         return 1
     ext = path.suffix.lower().lstrip(".")
     try:
+        if ext == "pdf" and pages_json:
+            pages = extract_pdf_pages(path)
+            sys.stdout.write(json.dumps({"pageCount": len(pages), "pages": pages}, ensure_ascii=False))
+            return 0
         if ext == "pdf":
             text = extract_pdf(path)
         elif ext == "docx":

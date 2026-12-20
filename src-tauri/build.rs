@@ -7,20 +7,24 @@
 
 use std::path::{Path, PathBuf};
 
-/// gyan.dev "release essentials" (ffmpeg 9.0.2) — GPL v3, bkz. THIRD_PARTY_NOTICES.md
+/// gyan.dev "essentials" (ffmpeg 9.1, surume sabitlenmis URL) — GPL v3,
+/// bkz. THIRD_PARTY_NOTICES.md
 const FFMPEG_ZIP_URL: &str =
-    "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip";
+    "https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip";
 const FFMPEG_ZIP_SHA256: &str =
-    "60f467265b1e312373dbcd92200c2618a74850f98d3d078e94296bb3fa2047ba";
+    "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd";
 
 fn main() {
-    tauri_build::build();
     println!("cargo:rerun-if-changed=build.rs");
+    // ffmpeg once saglanir: tauri_build kaynak dogrulamasinda assets/ffmpeg
+    // klasorunun var olmasini bekler (temiz klonda henuz olmayabilir).
     if let Err(e) = ensure_ffmpeg() {
         // ffmpeg yalnizca Video sekmesi icin gerekli; yoklugu derlemeyi
         // durdurmamali (arayuzde gereksinim olarak gosterilir).
         println!("cargo:warning=ffmpeg saglanamadi: {e}");
+        let _ = std::fs::create_dir_all(assets_ffmpeg_dir());
     }
+    tauri_build::build();
 }
 
 fn assets_ffmpeg_dir() -> PathBuf {

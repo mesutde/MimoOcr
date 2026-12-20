@@ -44,8 +44,27 @@ pub(crate) fn python_bin() -> String {
             candidates.push(dir.join("../python/python.exe"));
         }
     }
+    // Gelistirme agaci: exe'den (target/debug) yukari dogru depo kokundeki
+    // gomulu python (tauri dev'de sure calisma dizini src-tauri olabilir).
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(mut dir) = exe.parent().map(|p| p.to_path_buf()) {
+            for _ in 0..8 {
+                candidates.push(dir.join("assets/python/python.exe"));
+                if !dir.pop() {
+                    break;
+                }
+            }
+        }
+    }
     if let Ok(cwd) = std::env::current_dir() {
         candidates.push(cwd.join("assets/python/python.exe"));
+        let mut dir = cwd;
+        for _ in 0..6 {
+            candidates.push(dir.join("assets/python/python.exe"));
+            if !dir.pop() {
+                break;
+            }
+        }
     }
     candidates.push(PathBuf::from("assets/python/python.exe"));
     if let Ok(base) = std::env::var("LOCALAPPDATA") {
@@ -132,9 +151,26 @@ pub(crate) fn repo_script(name: &str) -> Option<PathBuf> {
             candidates.push(dir.join("resources/scripts").join(name));
             candidates.push(dir.join("../resources/scripts").join(name));
         }
+        // Gelistirme agaci (cargo run / tauri dev): exe'den yukari dogru
+        // (target/debug -> src-tauri -> depo koku) depodaki scripts/.
+        if let Some(mut dir) = exe.parent().map(|p| p.to_path_buf()) {
+            for _ in 0..8 {
+                candidates.push(dir.join("scripts").join(name));
+                if !dir.pop() {
+                    break;
+                }
+            }
+        }
     }
+    // Calisma dizininden yukari dogru (src-tauri'den baslatilan komutlar).
     if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join("scripts").join(name));
+        let mut dir = cwd;
+        for _ in 0..6 {
+            candidates.push(dir.join("scripts").join(name));
+            if !dir.pop() {
+                break;
+            }
+        }
     }
     candidates.push(PathBuf::from("scripts").join(name));
     if let Ok(mut extra) = std::env::current_exe() {

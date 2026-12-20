@@ -10,7 +10,7 @@ Mimo OCR (Apache-2.0) aşağıdaki üçüncü taraf yazılımları gömülü ola
   https://github.com/UB-Mannheim/tesseract/wiki
 - `assets/tesseract-runtime/` ve kurulu uygulamada `tesseract-runtime/` altındadır.
 
-## FFmpeg 9.0.2 "essentials" (ffmpeg.exe + ffprobe.exe, static)
+## FFmpeg 9.1 "essentials" (ffmpeg.exe + ffprobe.exe, static)
 
 - Lisans: **GNU General Public License v3 (GPLv3)** — derleme `--enable-gpl` içerir.
 - Kaynak kodu: https://ffmpeg.org/download.html
