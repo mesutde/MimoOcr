@@ -483,6 +483,30 @@ fn run_extract_script(path: &str, lang: &str) -> Result<String, OcrError> {
     run_extract_script_args(path, lang, &[])
 }
 
+/// Python betiklerinin stderr'indeki PDF/dosya kilit isaretlerini yerel
+/// mesaja cevirir; taninmayan hatalar kirpilarak aynen doner.
+fn localize_script_error(err: String, lang: &str) -> String {
+    if err.contains("MIMO_PDF_LOCKED") {
+        return crate::i18n::msg(lang, "pdf_locked");
+    }
+    if err.contains("MIMO_PDF_PASSWORD") {
+        return crate::i18n::msg(lang, "pdf_password_required");
+    }
+    if err.contains("MIMO_PDF_CRYPTO") {
+        return crate::i18n::msg(lang, "pdf_crypto_missing");
+    }
+    let lower = err.to_ascii_lowercase();
+    if lower.contains("winerror 32")
+        || lower.contains("winerror 33")
+        || lower.contains("permissionerror")
+        || lower.contains("being used by another process")
+        || lower.contains("used by another process")
+    {
+        return crate::i18n::msg(lang, "file_locked");
+    }
+    err.chars().take(400).collect()
+}
+
 /// `scripts/batch_extract.py [bayraklar...] <dosya>` calistirir.
 fn run_extract_script_args(path: &str, lang: &str, flags: &[&str]) -> Result<String, OcrError> {
     let script = repo_script("batch_extract.py")
@@ -504,7 +528,7 @@ fn run_extract_script_args(path: &str, lang: &str, flags: &[&str]) -> Result<Str
                 out.status.code().unwrap_or(-1)
             )
         } else {
-            err.chars().take(400).collect()
+            localize_script_error(err, lang)
         }));
     }
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
@@ -612,7 +636,7 @@ fn pdf_extract_page_images(
                 out.status.code().unwrap_or(-1)
             )
         } else {
-            err.chars().take(400).collect()
+            localize_script_error(err, lang)
         }));
     }
     let raw = String::from_utf8_lossy(&out.stdout);
@@ -1477,8 +1501,8 @@ pub async fn batch_process_files(
 mod tests {
     use super::{
         chunk_indices_count, chunk_indices_size, expand_batch_dirs, is_doc_ext,
-        parse_pdf_images_json, parse_pdf_pages_json, text_rows, visible_char_count,
-        write_csv_rows, write_excel_json, write_xlsx_sheets,
+        localize_script_error, parse_pdf_images_json, parse_pdf_pages_json, text_rows,
+        visible_char_count, write_csv_rows, write_excel_json, write_xlsx_sheets,
     };
     use std::path::PathBuf;
 
@@ -1690,6 +1714,136 @@ mod tests {
         assert!(imgs[0].1.is_file(), "png yazılmalı: {:?}", imgs[0].1);
         let png = std::fs::read(&imgs[0].1).unwrap();
         assert!(png.starts_with(b"\x89PNG"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn script_error_markers_are_localized() {
+        let locked = localize_script_error("MIMO_PDF_LOCKED: Permission denied".into(), "tr");
+        assert!(locked.contains("kilitli"), "{locked}");
+        let pw = localize_script_error("MIMO_PDF_PASSWORD: File has not been decrypted".into(), "en");
+        assert!(pw.contains("password-protected"), "{pw}");
+        let crypto = localize_script_error("MIMO_PDF_CRYPTO: missing".into(), "tr");
+        assert!(crypto.contains("cryptography"), "{crypto}");
+        let os_lock = localize_script_error(
+            "PermissionError: [WinError 32] The process cannot access the file because it is being used by another process".into(),
+            "en",
+        );
+        assert!(os_lock.contains("locked by another program"), "{os_lock}");
+        assert_eq!(localize_script_error("beklenmeyen hata".into(), "tr"), "beklenmeyen hata");
+    }
+
+    /// Gömülü Python (cryptography + pypdf) ile AES-256 kilitli PDF üretip
+    /// betiklerin bunları açabildiğini doğrular:
+    /// - metin katmanlı, sahip kilitli (boş açma parolalı) PDF → metin çıkar
+    /// - taranmış (görüntülü), sahip kilitli PDF → sayfa görseli çıkar
+    /// - açma parolalı PDF → MIMO_PDF_PASSWORD işaretiyle reddedilir
+    #[test]
+    fn locked_aes_pdf_scripts_work() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        let py = root.join("assets/python/python.exe");
+        if !py.is_file() {
+            eprintln!("gömülü python yok — test atlandı");
+            return;
+        }
+        let extract_script = root.join("scripts/batch_extract.py");
+        let pages_script = root.join("scripts/pdf_pages.py");
+        let dir = temp_dir("lockedpdf");
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Şifreli test PDF'lerini üret (reportlab + Pillow + pypdf AES-256).
+        let make_code = r#"
+import os, sys
+from reportlab.pdfgen import canvas
+from PIL import Image
+from pypdf import PdfWriter
+
+out = sys.argv[1]
+src = os.path.join(out, "src-text.pdf")
+c = canvas.Canvas(src)
+c.drawString(72, 720, "Locked sample text 12345")
+c.drawString(72, 700, "Second line encrypted PDF")
+c.showPage()
+c.save()
+
+w = PdfWriter(clone_from=src)
+w.encrypt(user_password="", owner_password="owner-secret", algorithm="AES-256")
+with open(os.path.join(out, "locked-text.pdf"), "wb") as f:
+    w.write(f)
+
+scan_src = os.path.join(out, "src-scan.pdf")
+Image.new("RGB", (200, 300), (255, 255, 255)).save(scan_src)
+w2 = PdfWriter(clone_from=scan_src)
+w2.encrypt(user_password="", owner_password="owner-secret", algorithm="AES-256")
+with open(os.path.join(out, "locked-scan.pdf"), "wb") as f:
+    w2.write(f)
+
+w3 = PdfWriter(clone_from=src)
+w3.encrypt(user_password="secret", owner_password="owner-secret", algorithm="AES-256")
+with open(os.path.join(out, "userpw.pdf"), "wb") as f:
+    w3.write(f)
+"#;
+        let make = std::process::Command::new(&py)
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .arg("-c")
+            .arg(make_code)
+            .arg(&dir)
+            .output()
+            .unwrap();
+        assert!(make.status.success(), "şifreli PDF üretilemedi: {}", String::from_utf8_lossy(&make.stderr));
+        let locked_text = dir.join("locked-text.pdf");
+        let locked_scan = dir.join("locked-scan.pdf");
+        let userpw = dir.join("userpw.pdf");
+
+        // 1) Sahip kilitli metin PDF: --pages-json metni döndürmeli.
+        let out = std::process::Command::new(&py)
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .arg(&extract_script)
+            .arg("--pages-json")
+            .arg(&locked_text)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "kilitli metin PDF açılamadı: {}", String::from_utf8_lossy(&out.stderr));
+        let pages = parse_pdf_pages_json(&String::from_utf8_lossy(&out.stdout)).unwrap();
+        assert_eq!(pages.len(), 1);
+        assert!(pages[0].contains("Locked sample text 12345"), "metin: {:?}", pages[0]);
+
+        // 2) Sahip kilitli taranmış PDF: pdf_pages görüntüyü çıkarabilmeli.
+        let img_dir = dir.join("imgs");
+        let out = std::process::Command::new(&py)
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .arg(&pages_script)
+            .arg("--pdf")
+            .arg(&locked_scan)
+            .arg("--out-dir")
+            .arg(&img_dir)
+            .arg("--pages")
+            .arg("1")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "kilitli tarama görseli çıkarılamadı: {}", String::from_utf8_lossy(&out.stderr));
+        let imgs = parse_pdf_images_json(&String::from_utf8_lossy(&out.stdout)).unwrap();
+        assert_eq!(imgs.len(), 1, "kilitli taranmış PDF görseli çıkarılmalı");
+        let png = std::fs::read(&imgs[0].1).unwrap();
+        assert!(png.starts_with(b"\x89PNG"));
+
+        // 3) Açma parolalı PDF: betik parola işaretiyle hata vermeli.
+        let out = std::process::Command::new(&py)
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .arg(&extract_script)
+            .arg("--pages-json")
+            .arg(&userpw)
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "parolalı PDF parolasız açılmamalı");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("MIMO_PDF_PASSWORD"), "beklenen işaret yok: {err}");
+        let localized = localize_script_error(err.trim().to_string(), "tr");
+        assert!(localized.contains("parola"), "{localized}");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

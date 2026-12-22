@@ -19,15 +19,42 @@ analysis. No telemetry, no account, no internet required.
 
 ---
 
-## İndir / Download (v0.7.7)
+## İndir / Download (v0.7.8)
 
 | Paket / Package | Dosya / File |
 |---|---|
-| Kurulum (NSIS) | `Mimo.OCR_0.7.7_x64-setup.exe` |
-| Kurulum (MSI) | `Mimo.OCR_0.7.7_x64_en-US.msi` |
-| Taşınabilir / Portable | `MimoOCR-portable-windows-x64-v0.7.7.zip` |
+| Kurulum (NSIS) | `Mimo.OCR_0.7.8_x64-setup.exe` |
+| Kurulum (MSI) | `Mimo.OCR_0.7.8_x64_en-US.msi` |
+| Taşınabilir / Portable | `MimoOCR-portable-windows-x64-v0.7.8.zip` |
 
 Hepsi [Releases](https://github.com/mesutde/MimoOcr/releases) sayfasında. / All on [Releases](https://github.com/mesutde/MimoOcr/releases).
+
+## Yenilikler (v0.7.8)
+
+- **Kilitli/şifreli PDF desteği (sahip kilidi):** AES-256 dahil şifreli
+  PDF'ler (açma parolası istemeyen, izin/sahip kilitli dosyalar) artık
+  açılıp dönüştürülebilir. Gömülü Python'a `cryptography`, `cffi` ve
+  `pycparser` eklendi; tamamen çevrimdışı çalışır. Hem metin çıkarma hem
+  taranmış sayfalar için OCR yedeği şifreli PDF'lerde de çalışır.
+- **Net hata mesajları:** Dosya başka bir program tarafından kilitliyse
+  "PDF/dosya başka bir program tarafından kilitli" uyarısı; açma parolası
+  gerektiren PDF'lerde "Bu PDF parola ile korunuyor (açma parolası
+  gerekli)" mesajı gösterilir.
+- v0.7.7 özellikleri aynen korunuyor.
+
+## What's New (v0.7.8)
+
+- **Locked/encrypted PDF support (owner lock):** Encrypted PDFs including
+  AES-256 (permission/owner-locked files that do not require an open
+  password) can now be opened and converted. `cryptography`, `cffi` and
+  `pycparser` were added to the bundled Python; everything works fully
+  offline. Both text extraction and the OCR fallback for scanned pages work
+  on encrypted PDFs.
+- **Clear error messages:** If a file is locked by another program, a
+  "locked by another program" warning is shown; PDFs requiring an open
+  password report "This PDF is password-protected (an open password is
+  required)."
+- v0.7.7 features are preserved.
 
 ## Yenilikler (v0.7.7)
 

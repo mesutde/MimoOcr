@@ -57,6 +57,28 @@ def _normalize_mode(img):
         return img.convert("RGBA")
 
 
+# Rust tarafinin yerellestirdigi makine-okunur hata isaretleri (stderr basi).
+PDF_LOCKED_MARK = "MIMO_PDF_LOCKED"
+PDF_PASSWORD_MARK = "MIMO_PDF_PASSWORD"
+PDF_CRYPTO_MARK = "MIMO_PDF_CRYPTO"
+
+
+def _pdf_error_mark(exc: BaseException) -> str:
+    """PDF acma/okuma hatasini makine-okunur isarete cevirir (yoksa '')."""
+    if isinstance(exc, PermissionError):
+        return PDF_LOCKED_MARK
+    errno = getattr(exc, "errno", None)
+    winerror = getattr(exc, "winerror", None)
+    if errno in (13, 16, 26, 32, 33) or winerror in (5, 32, 33):
+        return PDF_LOCKED_MARK
+    name = type(exc).__name__
+    if name in ("WrongPasswordError", "FileNotDecryptedError"):
+        return PDF_PASSWORD_MARK
+    if name == "DependencyError" or "cryptography" in str(exc).lower():
+        return PDF_CRYPTO_MARK
+    return ""
+
+
 def _limit_size(img):
     w, h = img.size
     longest = max(w, h)
@@ -103,18 +125,19 @@ def main() -> int:
     except ImportError as e:
         print(f"pypdf not available: {e}", file=sys.stderr)
         return 2
-    try:
-        reader = PdfReader(str(pdf_path))
-    except Exception as e:
-        print(f"pdf open error: {e}", file=sys.stderr)
-        return 3
-
     images: list[dict] = []
     errors: list[str] = []
     try:
+        reader = PdfReader(str(pdf_path))
+        # Sifreli PDF: bos parola/sahip kilidi burada dogrulanir; acma
+        # parolasi gerekiyorsa FileNotDecryptedError yukari cikar.
         total = len(reader.pages)
     except Exception as e:
-        print(f"pdf pages error: {e}", file=sys.stderr)
+        mark = _pdf_error_mark(e)
+        if mark:
+            print(f"{mark}: {e}", file=sys.stderr)
+        else:
+            print(f"pdf open error: {e}", file=sys.stderr)
         return 3
 
     for pi in range(total):

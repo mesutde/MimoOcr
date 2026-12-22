@@ -228,6 +228,26 @@ pub fn msg(lang: &str, key: &str) -> String {
         } else {
             "PDF taranmış görünüyor ancak okunabilir sayfa görseli çıkarılamadı.".into()
         },
+        "pdf_locked" => if en {
+            "PDF is locked by another program. Close it and try again.".into()
+        } else {
+            "PDF başka bir program tarafından kilitli. Dosyayı kapatıp tekrar deneyin.".into()
+        },
+        "pdf_password_required" => if en {
+            "This PDF is password-protected (an open password is required).".into()
+        } else {
+            "Bu PDF parola ile korunuyor (açma parolası gerekli).".into()
+        },
+        "pdf_crypto_missing" => if en {
+            "PDF decryptor (cryptography) is not available.".into()
+        } else {
+            "PDF şifre çözücü (cryptography) bulunamadı.".into()
+        },
+        "file_locked" => if en {
+            "File is locked by another program. Close it and try again.".into()
+        } else {
+            "Dosya başka bir program tarafından kilitli. Kapatıp tekrar deneyin.".into()
+        },
         // Canli kayit
         "rec_busy" => if en {
             "Recording already in progress.".into()

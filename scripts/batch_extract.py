@@ -50,11 +50,35 @@ def read_plain(path: Path) -> str:
     return data.decode("utf-8", errors="replace").lstrip("\ufeff")
 
 
+# Rust tarafinin yerellestirdigi makine-okunur hata isaretleri (stderr basi).
+PDF_LOCKED_MARK = "MIMO_PDF_LOCKED"
+PDF_PASSWORD_MARK = "MIMO_PDF_PASSWORD"
+PDF_CRYPTO_MARK = "MIMO_PDF_CRYPTO"
+
+
+def pdf_error_mark(exc: BaseException) -> str:
+    """PDF acma/okuma hatasini makine-okunur isarete cevirir (yoksa '')."""
+    if isinstance(exc, PermissionError):
+        return PDF_LOCKED_MARK
+    errno = getattr(exc, "errno", None)
+    winerror = getattr(exc, "winerror", None)
+    # 13/16/26/32/33: erisim reddi / paylasim ihlali / kilitli dosya.
+    if errno in (13, 16, 26, 32, 33) or winerror in (5, 32, 33):
+        return PDF_LOCKED_MARK
+    name = type(exc).__name__
+    if name in ("WrongPasswordError", "FileNotDecryptedError"):
+        return PDF_PASSWORD_MARK
+    if name == "DependencyError" or "cryptography" in str(exc).lower():
+        return PDF_CRYPTO_MARK
+    return ""
+
+
 def extract_pdf_pages(path: Path) -> list[str]:
     """PDF sayfalarini tek tek (0-tabanli) ham metne cevirir.
 
     Metin katmani olmayan (taranmis) sayfalar bos dizge doner; boylece
-    cagiran taraf bu sayfalari OCR yedegiyle okuyabilir.
+    cagiran taraf bu sayfalari OCR yedegiyle okuyabilir. Sifreli PDF'lerde
+    bos parola yetmezse (acma parolasi gerekli) hata yukari cikar.
     """
     try:
         from pypdf import PdfReader
@@ -64,8 +88,11 @@ def extract_pdf_pages(path: Path) -> list[str]:
         except ImportError as e:
             raise RuntimeError(f"pypdf not available: {e}") from e
     reader = PdfReader(str(path))
+    # Sifre cozumu (bos parola / sahip kilidi) bu erisimde dogrulanir;
+    # FileNotDecryptedError burada yukari cikmali (sayfa dongusunde yutulmaz).
+    pages_iter = reader.pages
     pages: list[str] = []
-    for page in reader.pages:
+    for page in pages_iter:
         try:
             t = page.extract_text() or ""
         except Exception:
@@ -404,7 +431,11 @@ def main() -> int:
         sys.stdout.write(text)
         return 0
     except Exception as e:
-        print(f"extract error: {e}", file=sys.stderr)
+        mark = pdf_error_mark(e) if ext == "pdf" else ""
+        if mark:
+            print(f"{mark}: {e}", file=sys.stderr)
+        else:
+            print(f"extract error: {e}", file=sys.stderr)
         return 4
 
 

@@ -20,7 +20,7 @@ Mimo OCR (Apache-2.0) aşağıdaki üçüncü taraf yazılımları gömülü ola
   kare cikarimi icin kullanilir; degistirilmemistir.
 - GPLv3 metni: https://www.gnu.org/licenses/gpl-3.0.html
 - Derleme ZIP SHA-256:
-  `60f467265b1e312373dbcd92200c2618a74850f98d3d078e94296bb3fa2047ba`
+  `b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd`
   (derleme sırasında `src-tauri/build.rs` tarafından doğrulanır).
 
 ## Tesseract dil verileri (tessdata: tur/eng/osd + indirilebilir modeller)
@@ -38,3 +38,7 @@ Mimo OCR (Apache-2.0) aşağıdaki üçüncü taraf yazılımları gömülü ola
 - pypdf (BSD-3): https://github.com/py-pdf/pypdf
 - openpyxl (MIT): https://github.com/chronossc/openpyxl
 - pillow (HPND): https://github.com/python-pillow/Pillow (reportlab bağımlılığı)
+- cryptography (Apache-2.0 OR BSD-3-Clause): https://github.com/pyca/cryptography
+  (AES şifreli / kilitli PDF'lerin çözümü; lisans metinleri `cryptography-*.dist-info/licenses/`)
+- cffi (MIT): https://github.com/python-cffi/cffi (cryptography bağımlılığı)
+- pycparser (BSD-3-Clause): https://github.com/eliben/pycparser (cffi bağımlılığı)
